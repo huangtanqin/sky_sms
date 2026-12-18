@@ -1,0 +1,74 @@
+x-production-logging: &production-logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-production-backend: &production-backend
+  image: "${SKY_SMS_IMAGE_PREFIX:?Set SKY_SMS_IMAGE_PREFIX in publish/.env.prod}-backend:${SKY_SMS_IMAGE_TAG:-local}"
+  build:
+    context: ../source/sky_sms/backend
+  logging: *production-logging
+
+x-production-environment: &production-environment
+  SMS_DATABASE_URL: "${SMS_DATABASE_URL:?Set the RDS URL in publish/.env.prod}"
+  SMS_JWT_SECRET: "${SMS_JWT_SECRET:?Set SMS_JWT_SECRET}"
+  SMS_CODE_KEY: "${SMS_CODE_KEY:?Set SMS_CODE_KEY}"
+  SMS_APP_ORIGIN: "${SMS_APP_ORIGIN:?Set SMS_APP_ORIGIN in publish/.env.prod}"
+  SMS_COOKIE_SECURE: "true"
+  SMS_ADMIN_USERNAME: "${SMS_ADMIN_USERNAME:-admin}"
+  SMS_PROVIDER: luban
+  SMS_LUBAN_API_KEY: "${SMS_LUBAN_API_KEY:?Set SMS_LUBAN_API_KEY in publish/.env.prod}"
+  SMS_LUBAN_COUNTRY_PARAMETER: "${SMS_LUBAN_COUNTRY_PARAMETER:-country}"
+  SMS_ENABLE_REUSE: "${SMS_ENABLE_REUSE:-false}"
+  SMS_POLL_SECONDS: "${SMS_POLL_SECONDS:-5}"
+  SMS_WAIT_SECONDS: "${SMS_WAIT_SECONDS:-180}"
+  SMS_CODE_TTL_SECONDS: "${SMS_CODE_TTL_SECONDS:-300}"
+  SMS_UPSTREAM_TIMEOUT: "${SMS_UPSTREAM_TIMEOUT:-8}"
+  SMS_LEASE_SECONDS: "${SMS_LEASE_SECONDS:-45}"
+  SMS_WORKER_INTERVAL: "${SMS_WORKER_INTERVAL:-1}"
+
+services:
+  migrate:
+    <<: *production-backend
+    environment:
+      <<: *production-environment
+      SMS_ADMIN_PASSWORD: "${SMS_ADMIN_PASSWORD:?Set SMS_ADMIN_PASSWORD}"
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.cli init-admin"]
+  api:
+    <<: *production-backend
+    restart: unless-stopped
+    environment:
+      <<: *production-environment
+      SMS_TOTP_KEY: "${SMS_TOTP_KEY:?Set SMS_TOTP_KEY}"
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+  worker:
+    <<: *production-backend
+    restart: unless-stopped
+    environment: *production-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "app.worker"]
+    stop_signal: SIGINT
+  web:
+    image: "${SKY_SMS_IMAGE_PREFIX:?Set SKY_SMS_IMAGE_PREFIX in publish/.env.prod}-web:${SKY_SMS_IMAGE_TAG:-local}"
+    build:
+      context: ../source/sky_sms/frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./certs:/etc/nginx/tls:ro
+    logging: *production-logging

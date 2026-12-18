@@ -17,4 +17,8 @@ certs/*
 !certs/.gitkeep
 /.production-backups/
 /.production-deploy.lock
+/publish/.publish_sms.lock
+/publish/.publish-sms-*/
+/publish/backups/
+/publish/certs/
 *.log

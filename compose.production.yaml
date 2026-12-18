@@ -10,7 +10,7 @@ x-production-backend: &production-backend
 
 x-production-provider: &production-provider
   SMS_PROVIDER: luban
-  SMS_LUBAN_API_KEY: "${SMS_LUBAN_API_KEY:?Set SMS_LUBAN_API_KEY in .env.production}"
+  SMS_LUBAN_API_KEY: "${SMS_LUBAN_API_KEY:?Set SMS_LUBAN_API_KEY in the production environment file}"
 
 services:
   mysql:

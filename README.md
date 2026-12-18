@@ -46,6 +46,36 @@ uv sync --locked
 
 ## Linux 生产部署
 
+### ECS 目录与 Docker Run 发布
+
+将项目中的 `publish/publish_sms.sh` 和 `publish/compose.production.yaml` 放入 ECS 上的 `/project/product/sky_sms/publish/`。该目录使用 `.env.prod` 保存生产参数。设置 `SMS_DATABASE_URL` 为 `mysql+pymysql://<RDS 用户>:<URL 编码密码>@<RDS 地址>:3306/<已有数据库名>?charset=utf8mb4`。已有环境请沿用原有生产应用密钥和管理员配置。 [SQLAlchemy 数据库连接串](https://docs.sqlalchemy.org/en/20/core/engines.html#database-urls)
+
+```text
+/project/product/sky_sms/
+├── source/sky_sms/          Git 工作副本
+└── publish/
+    ├── publish_sms.sh
+    ├── .env.prod
+    ├── compose.production.yaml
+    └── certs/              fullchain.pem 和 privkey.pem
+```
+
+ECS 需要 Git、Docker Engine、Docker Compose 插件、Python 3.8 或更新版本、OpenSSL、curl 和 flock。Git 工作副本需能通过已配置的远程分支执行 `git pull --ff-only`。发布脚本使用 `publish/.env.prod` 和 `publish/compose.production.yaml` 运行 `docker compose config` 与 `docker compose build`。构建上下文指向 `source/sky_sms/backend` 和 `source/sky_sms/frontend`。启动时，脚本把同一份解析结果中的镜像名、环境变量、端口和挂载传给 `docker run`，证书位于 `publish/certs/`。 [Compose 构建](https://docs.docker.com/reference/cli/docker/compose/build/)
+
+在 `.env.prod` 中填写 `SKY_SMS_IMAGE_PREFIX`，例如 `registry.cn-hangzhou.aliyuncs.com/my-team/sky-sms`。脚本将推送 `<前缀>-backend` 和 `<前缀>-web` 两个镜像，标签包含 Git 提交和发布时间。先用部署账号登录镜像仓库，并确认该账号有推送权限。`.env.prod` 受 Git 忽略规则保护，随部署配置单独传到 ECS。 [Docker 镜像推送](https://docs.docker.com/reference/cli/docker/image/push/)
+
+```bash
+cd /project/product/sky_sms/publish
+docker login registry.cn-hangzhou.aliyuncs.com  # 换成实际仓库地址
+bash publish_sms.sh
+```
+
+首次发布和后续升级使用同一条命令。API、Worker 和迁移容器连接同一个 RDS。镜像推送并通过 RDS 连接检查后，脚本暂停旧版应用，通过临时 MySQL 客户端将 RDS 逻辑备份存入 `publish/backups/`，随后执行迁移并检查 HTTPS。RDS 需允许 ECS 访问，数据库账号需有备份与迁移所需权限。首次管理员绑定可执行发布输出中的 `docker exec -it ... enroll-totp` 命令。 [MySQL 逻辑备份](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html)
+
+默认项目名称是 `skyai-sms-prod`，可在执行时通过 `SKY_SMS_PROJECT_NAME` 指定。升级期间使用同一个项目名和 RDS 数据库。已有本地 MySQL 的历史数据需要在切换到 RDS 之前另行迁移。
+
+### Compose 发布
+
 在目标 Linux 主机安装 Docker Engine、支持 `--wait-timeout` 的 Docker Compose v2、Bash、OpenSSL、curl 和 flock。同步服务器时钟以供 TOTP 校验。脚本使用单机 Compose 和持久化 MySQL 卷，只发布 Nginx 的 HTTPS 端口。请使用用户实际访问的域名，指向该主机并开放对应 HTTPS 端口。 [Docker Compose 生产使用说明](https://docs.docker.com/compose/how-tos/production/)
 
 在生产主机的项目根目录初始化配置。把示例域名换成实际域名，也可以指定非默认端口。

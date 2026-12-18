@@ -1,1 +1,2 @@
 /scripts/deploy.sh text eol=lf
+/publish/publish_sms.sh text eol=lf
