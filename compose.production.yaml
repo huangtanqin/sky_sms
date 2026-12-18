@@ -1,0 +1,32 @@
+x-production-logging: &production-logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-production-backend: &production-backend
+  image: "${COMPOSE_PROJECT_NAME}-backend:local"
+  logging: *production-logging
+
+x-production-provider: &production-provider
+  SMS_PROVIDER: luban
+  SMS_LUBAN_API_KEY: "${SMS_LUBAN_API_KEY:?Set SMS_LUBAN_API_KEY in .env.production}"
+
+services:
+  mysql:
+    logging: *production-logging
+  migrate:
+    <<: *production-backend
+    environment: *production-provider
+  api:
+    <<: *production-backend
+    environment:
+      <<: *production-provider
+      # Nginx is the public ingress and replaces the client IP header.
+      FORWARDED_ALLOW_IPS: "*"
+  worker:
+    <<: *production-backend
+    environment: *production-provider
+    stop_signal: SIGINT
+  web:
+    logging: *production-logging

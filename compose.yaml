@@ -1,0 +1,86 @@
+x-backend: &backend
+  image: sky-sms-backend:local
+  build: ./backend
+
+x-app-environment: &app-environment
+  SMS_DATABASE_URL: "mysql+pymysql://skyai_sms_app:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}@mysql:3306/skyai_sms?charset=utf8mb4"
+  SMS_JWT_SECRET: "${SMS_JWT_SECRET:?Set SMS_JWT_SECRET}"
+  SMS_CODE_KEY: "${SMS_CODE_KEY:?Set SMS_CODE_KEY}"
+  SMS_APP_ORIGIN: "${SMS_APP_ORIGIN:-https://localhost:8443}"
+  SMS_COOKIE_SECURE: "true"
+  SMS_ADMIN_USERNAME: "${SMS_ADMIN_USERNAME:-admin}"
+  SMS_PROVIDER: "${SMS_PROVIDER:-mock}"
+  SMS_LUBAN_API_KEY: "${SMS_LUBAN_API_KEY:-}"
+  SMS_LUBAN_COUNTRY_PARAMETER: "${SMS_LUBAN_COUNTRY_PARAMETER:-country}"
+  SMS_ENABLE_REUSE: "${SMS_ENABLE_REUSE:-false}"
+  SMS_POLL_SECONDS: "${SMS_POLL_SECONDS:-5}"
+  SMS_WAIT_SECONDS: "${SMS_WAIT_SECONDS:-180}"
+  SMS_CODE_TTL_SECONDS: "${SMS_CODE_TTL_SECONDS:-300}"
+  SMS_UPSTREAM_TIMEOUT: "${SMS_UPSTREAM_TIMEOUT:-8}"
+  SMS_LEASE_SECONDS: "${SMS_LEASE_SECONDS:-45}"
+  SMS_WORKER_INTERVAL: "${SMS_WORKER_INTERVAL:-1}"
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: skyai_sms
+      MYSQL_USER: skyai_sms_app
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 4s
+      retries: 25
+
+  migrate:
+    <<: *backend
+    environment:
+      <<: *app-environment
+      SMS_ADMIN_PASSWORD: "${SMS_ADMIN_PASSWORD:?Set SMS_ADMIN_PASSWORD}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.cli init-admin"]
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    environment:
+      <<: *app-environment
+      SMS_TOTP_KEY: "${SMS_TOTP_KEY:?Set SMS_TOTP_KEY}"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+  worker:
+    <<: *backend
+    restart: unless-stopped
+    environment: *app-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "app.worker"]
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./certs:/etc/nginx/tls:ro
+
+volumes:
+  mysql-data:

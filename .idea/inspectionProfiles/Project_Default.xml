@@ -1,0 +1,25 @@
+<component name="InspectionProjectProfileManager">
+  <profile version="1.0">
+    <option name="myName" value="Project Default" />
+    <inspection_tool class="PyPackageRequirementsInspection" enabled="true" level="WARNING" enabled_by_default="true">
+      <option name="ignoredPackages">
+        <list>
+          <option value="fastapi" />
+          <option value="tortoise-orm" />
+          <option value="asyncmy" />
+          <option value="uvicorn" />
+          <option value="dotenv" />
+          <option value="aiomysql" />
+          <option value="aioredis" />
+          <option value="pyjwt" />
+          <option value="pycryptodome" />
+          <option value="aiohttp" />
+          <option value="google-genai" />
+          <option value="sse_starlette" />
+          <option value="tos" />
+          <option value="dashscope" />
+        </list>
+      </option>
+    </inspection_tool>
+  </profile>
+</component>
