@@ -108,11 +108,11 @@ def release_images(services):
         if context != (SOURCE / directory).resolve():
             raise PublishError(f"Set {role}'s build context to ../source/sky_sms/{directory} in the publish manifest.")
     backend = services["api"]["image"]
-    prefix, separator, tag = backend.rpartition("-backend:")
+    prefix, separator, tag = backend.rpartition("-server:")
     if not separator or tag != TAG:
         raise PublishError("Set the API image using SKY_SMS_IMAGE_PREFIX and SKY_SMS_IMAGE_TAG in the publish manifest.")
     if not re.fullmatch(r"[a-z0-9][a-z0-9._:-]*(/[a-z0-9][a-z0-9._-]*)+", prefix):
-        raise PublishError("Set SKY_SMS_IMAGE_PREFIX to registry/namespace/sky-sms or namespace/sky-sms in .env.prod.")
+        raise PublishError("Set SKY_SMS_IMAGE_PREFIX to registry/namespace/skyai-sms or namespace/skyai-sms in .env.prod.")
     web = services["web"]["image"]
     if web != f"{prefix}-web:{TAG}" or any(services[role]["image"] != backend for role in ("migrate", "worker")):
         raise PublishError("Use matching release tags for the web, API, migration, and worker images.")
@@ -139,19 +139,25 @@ def endpoint(api, web):
 
 
 def check_certificate(web, host):
-    tls = next((Path(volume["source"]) for volume in web.get("volumes", [])
-                if volume["type"] == "bind" and volume["target"] == "/etc/nginx/tls"), None)
-    if tls is None:
-        raise PublishError("Mount the directory containing fullchain.pem and privkey.pem at /etc/nginx/tls.")
-    cert, key = tls / "fullchain.pem", tls / "privkey.pem"
-    if not cert.is_file() or not key.is_file():
-        raise PublishError(f"Place fullchain.pem and privkey.pem in {tls}.")
+    binds = {volume["target"]: Path(volume["source"]) for volume in web.get("volumes", [])
+             if volume["type"] == "bind"}
+    tls = binds.get("/etc/nginx/tls")
+    cert = binds.get("/etc/nginx/tls/fullchain.pem")
+    key = binds.get("/etc/nginx/tls/privkey.pem")
+    if tls is not None:
+        cert = cert or tls / "fullchain.pem"
+        key = key or tls / "privkey.pem"
+    if cert is None or key is None:
+        raise PublishError("Mount the TLS certificate at /etc/nginx/tls/fullchain.pem and the key at /etc/nginx/tls/privkey.pem.")
+    for path in (cert, key):
+        if not path.is_file() or not os.access(path, os.R_OK):
+            raise PublishError(f"TLS file {path} is missing or unreadable.")
     option = "-verify_ip" if ":" in host or re.fullmatch(r"\d+(\.\d+){3}", host) else "-verify_hostname"
     run("openssl", "verify", "-purpose", "sslserver", option, host, "-untrusted", str(cert), str(cert), capture=True)
     use_key = run("openssl", "pkey", "-in", str(key), "-passin", "pass:", "-pubout", capture=True)
     use_cert = run("openssl", "x509", "-in", str(cert), "-pubkey", "-noout", capture=True)
     if use_key.stdout != use_cert.stdout:
-        raise PublishError("The TLS private key does not match fullchain.pem.")
+        raise PublishError(f"The TLS private key {key} does not match the certificate {cert}.")
 
 
 def command_flags(model, service, env_file):

@@ -56,13 +56,14 @@ uv sync --locked
 └── publish/
     ├── publish_sms.sh
     ├── .env.prod
-    ├── compose.production.yaml
-    └── certs/              fullchain.pem 和 privkey.pem
+    └── compose.production.yaml
 ```
 
-ECS 需要 Git、Docker Engine、Docker Compose 插件、Python 3.8 或更新版本、OpenSSL、curl 和 flock。Git 工作副本需能通过已配置的远程分支执行 `git pull --ff-only`。发布脚本使用 `publish/.env.prod` 和 `publish/compose.production.yaml` 运行 `docker compose config` 与 `docker compose build`。构建上下文指向 `source/sky_sms/backend` 和 `source/sky_sms/frontend`。启动时，脚本把同一份解析结果中的镜像名、环境变量、端口和挂载传给 `docker run`，证书位于 `publish/certs/`。 [Compose 构建](https://docs.docker.com/reference/cli/docker/compose/build/)
+ECS 需要 Git、Docker Engine、Docker Compose 插件、Python 3.8 或更新版本、OpenSSL、curl 和 flock。Git 工作副本需能通过已配置的远程分支执行 `git pull --ff-only`。发布脚本使用 `publish/.env.prod` 和 `publish/compose.production.yaml` 运行 `docker compose config` 与 `docker compose build`。构建上下文指向 `source/sky_sms/backend` 和 `source/sky_sms/frontend`。启动时，脚本把同一份解析结果中的镜像名、环境变量、端口和挂载传给 `docker run`。 [Compose 构建](https://docs.docker.com/reference/cli/docker/compose/build/)
 
-在 `.env.prod` 中填写 `SKY_SMS_IMAGE_PREFIX`，例如 `registry.cn-hangzhou.aliyuncs.com/my-team/sky-sms`。脚本将推送 `<前缀>-backend` 和 `<前缀>-web` 两个镜像，标签包含 Git 提交和发布时间。先用部署账号登录镜像仓库，并确认该账号有推送权限。`.env.prod` 受 Git 忽略规则保护，随部署配置单独传到 ECS。 [Docker 镜像推送](https://docs.docker.com/reference/cli/docker/image/push/)
+Web 容器只读挂载 ECS 上的 `/project/product/ssl_key/tyanai.com.pem` 和 `/project/product/ssl_key/tyanai.com.key`。发布脚本在构建前校验证书链、`SMS_APP_ORIGIN` 的域名和私钥是否匹配。`SMS_APP_ORIGIN` 填写浏览器访问的 HTTPS 地址。若使用 `https://sms.tyanai.com` 且 `HTTPS_PORT=2288`，请将该域名的公网 443 入口转发到 ECS 的 2288 端口。 [Docker 文件挂载](https://docs.docker.com/engine/storage/bind-mounts/) [OpenSSL 证书验证](https://docs.openssl.org/3.0/man1/openssl-verify/)
+
+在 `.env.prod` 中填写 `SKY_SMS_IMAGE_PREFIX`，例如 `registry.cn-hangzhou.aliyuncs.com/my-team/skyai-sms`。脚本将推送 `<前缀>-server` 和 `<前缀>-web` 两个镜像，标签包含 Git 提交和发布时间。先用部署账号登录镜像仓库，并确认该账号有推送权限。`.env.prod` 受 Git 忽略规则保护，随部署配置单独传到 ECS。 [Docker 镜像推送](https://docs.docker.com/reference/cli/docker/image/push/)
 
 ```bash
 cd /project/product/sky_sms/publish
@@ -73,6 +74,34 @@ bash publish_sms.sh
 首次发布和后续升级使用同一条命令。API、Worker 和迁移容器连接同一个 RDS。镜像推送并通过 RDS 连接检查后，脚本暂停旧版应用，通过临时 MySQL 客户端将 RDS 逻辑备份存入 `publish/backups/`，随后执行迁移并检查 HTTPS。RDS 需允许 ECS 访问，数据库账号需有备份与迁移所需权限。首次管理员绑定可执行发布输出中的 `docker exec -it ... enroll-totp` 命令。 [MySQL 逻辑备份](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html)
 
 默认项目名称是 `skyai-sms-prod`，可在执行时通过 `SKY_SMS_PROJECT_NAME` 指定。升级期间使用同一个项目名和 RDS 数据库。已有本地 MySQL 的历史数据需要在切换到 RDS 之前另行迁移。
+
+#### 内网 HTTP 镜像仓库
+
+`docker push` 报 `http: server gave HTTP response to HTTPS client` 时，镜像仓库返回了 HTTP 响应，而容器引擎使用 HTTPS 连接。若仓库位于受控内网且提供 HTTP，在引擎上为该仓库的 `主机:端口` 添加例外。`.env.prod` 的 `SKY_SMS_IMAGE_PREFIX` 使用镜像名称格式，例如 `registry.example.internal:5000/skyai-sms`。执行 `docker version` 查看服务端类型，并在运行引擎的主机上应用对应配置。 [Docker 仓库配置](https://docs.docker.com/reference/cli/dockerd/#insecure-registries)
+
+**Docker Engine** 使用 `/etc/docker/daemon.json`。将仓库地址加到 `insecure-registries` 数组，保留已有配置和数组中的其他仓库。
+
+```json
+{
+  "insecure-registries": ["registry.example.internal:5000"]
+}
+```
+
+在使用 systemd 的主机上校验配置并重新加载 Docker 服务。用 `docker info` 确认 `Insecure Registries` 列出了该仓库。 [Docker 配置重载](https://docs.docker.com/reference/cli/dockerd/#configuration-reload-behavior)
+
+```bash
+dockerd --validate --config-file=/etc/docker/daemon.json && systemctl reload docker
+```
+
+**Podman** 使用 `/etc/containers/registries.conf.d/` 下的 `.conf` 文件。若引擎用户使用自己的 `~/.config/containers/registries.conf`，将配置放入该用户的 `~/.config/containers/registries.conf.d/`。 [Podman 仓库配置加载顺序](https://github.com/containers/image/blob/main/docs/containers-registries.conf.d.5.md)
+
+```toml
+[[registry]]
+location = "registry.example.internal:5000"
+insecure = true
+```
+
+配置生效后，在 ECS 的发布目录重新运行 `bash publish_sms.sh`。仓库要求认证时，先使用发布账号执行 `docker login`。
 
 ### Compose 发布
 

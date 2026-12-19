@@ -1,5 +1,5 @@
 x-backend: &backend
-  image: sky-sms-backend:local
+  image: skyai-sms-server:local
   build: ./backend
 
 x-app-environment: &app-environment

@@ -5,7 +5,7 @@ x-production-logging: &production-logging
     max-file: "5"
 
 x-production-backend: &production-backend
-  image: "${COMPOSE_PROJECT_NAME}-backend:local"
+  image: "${COMPOSE_PROJECT_NAME}-server:local"
   logging: *production-logging
 
 x-production-provider: &production-provider

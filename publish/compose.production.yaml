@@ -5,7 +5,7 @@ x-production-logging: &production-logging
     max-file: "5"
 
 x-production-backend: &production-backend
-  image: "${SKY_SMS_IMAGE_PREFIX:?Set SKY_SMS_IMAGE_PREFIX in publish/.env.prod}-backend:${SKY_SMS_IMAGE_TAG:-local}"
+  image: "${SKY_SMS_IMAGE_PREFIX:?Set SKY_SMS_IMAGE_PREFIX in publish/.env.prod}-server:${SKY_SMS_IMAGE_TAG:-local}"
   build:
     context: ../source/sky_sms/backend
   logging: *production-logging
@@ -70,5 +70,16 @@ services:
     ports:
       - "${HTTPS_PORT:-443}:443"
     volumes:
-      - ./certs:/etc/nginx/tls:ro
+      - type: bind
+        source: /project/product/ssl_key/tyanai.com.pem
+        target: /etc/nginx/tls/fullchain.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /project/product/ssl_key/tyanai.com.key
+        target: /etc/nginx/tls/privkey.pem
+        read_only: true
+        bind:
+          create_host_path: false
     logging: *production-logging

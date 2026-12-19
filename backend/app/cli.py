@@ -25,8 +25,8 @@ def init_admin(settings: Settings, db: Session) -> bool:
             raise ValueError("SMS_ADMIN_USERNAME must match the initialized administrator")
         return False
     password = settings.admin_password.get_secret_value() if settings.admin_password else ""
-    if not 12 <= len(password) <= 512:
-        raise ValueError("Set SMS_ADMIN_PASSWORD to a password of 12–512 characters to initialize the administrator")
+    if not 8 <= len(password) <= 512:
+        raise ValueError("Set SMS_ADMIN_PASSWORD to a password of 8–512 characters to initialize the administrator")
     db.add(AdminUser(username=settings.admin_username, password_hash=PASSWORD_HASH.hash(password)))
     db.commit()
     return True

@@ -21,4 +21,5 @@ certs/*
 /publish/.publish-sms-*/
 /publish/backups/
 /publish/certs/
+/publish/ssl_key/
 *.log
