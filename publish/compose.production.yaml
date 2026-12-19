@@ -83,3 +83,8 @@ services:
         bind:
           create_host_path: false
     logging: *production-logging
+    healthcheck:
+      test: ["CMD", "wget", "--no-check-certificate", "-qO", "/dev/null", "https://127.0.0.1/"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
