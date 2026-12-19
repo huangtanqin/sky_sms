@@ -1,9 +1,11 @@
+import { isReceipt, isToken } from "./types";
 import type { LoginChallenge, Receipt, Session, Token } from "./types";
 
 const messages: Record<string, string> = {
   unauthorized: "账号或密码有误，或登录已过期。",
   origin_mismatch: "请从配置的工作台地址访问。",
   invalid_request: "提交的数据格式有误，请检查输入。",
+  invalid_response: "服务响应格式异常，请重试。",
   mfa_setup_required: "管理员尚未绑定认证器，请在部署主机完成首次绑定。",
   login_challenge_expired: "本次验证已失效，请重新输入账号和密码。",
   mfa_attempts_exhausted: "本次验证错误过多，请重新登录。",
@@ -81,23 +83,32 @@ async function withAuthLock<T>(task: () => Promise<T>): Promise<T> {
   return navigator.locks ? await navigator.locks.request("sky-sms-session", task) : task();
 }
 
-async function decode<T>(response: Response): Promise<T> {
-  if (response.status === 204) return undefined as T;
-  const body = await response.json().catch(() => null);
+type ResponseValidator = (body: unknown) => boolean;
+
+async function decode<T>(response: Response, validate?: ResponseValidator): Promise<T> {
+  if (response.status === 204 && !validate) return undefined as T;
+  const body: unknown = await response.json().catch((failure: unknown) => {
+    if (failure instanceof SyntaxError) return null;
+    throw failure;
+  });
   if (!response.ok) {
-    throw new ApiError(response.status, typeof body?.detail === "string" ? body.detail : "");
+    const detail = body && typeof body === "object" && "detail" in body ? body.detail : undefined;
+    throw new ApiError(response.status, typeof detail === "string" ? detail : "");
+  }
+  if (!body || typeof body !== "object" || (validate && !validate(body))) {
+    throw new ApiError(response.status, "invalid_response");
   }
   return body as T;
 }
 
-async function postLogin<T>(suffix: string, body?: object) {
+async function postLogin<T>(suffix: string, body?: object, validate?: ResponseValidator) {
   const response = await fetch(`/api/login${suffix}`, {
     method: "POST",
     credentials: "same-origin",
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  return decode<T>(response);
+  return decode<T>(response, validate);
 }
 
 export function login(username: string, password: string) {
@@ -106,7 +117,7 @@ export function login(username: string, password: string) {
 
 export function verifyLogin(code: string) {
   return withAuthLock(async () => {
-    const result = await postLogin<Token>("/otp", { code });
+    const result = await postLogin<Token>("/otp", { code }, isToken);
     revision++;
     publish(result);
   });
@@ -145,7 +156,7 @@ export function refresh() {
       publish(null);
       return null;
     }
-    const result = await decode<Token>(response);
+    const result = await decode<Token>(response, isToken);
     if (startingRevision === revision) publish(result);
     return token?.session ?? null;
   }).finally(() => { refreshPromise = undefined; });
@@ -163,7 +174,7 @@ export function logout() {
   });
 }
 
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}, validate?: ResponseValidator): Promise<T> {
   const headers = new Headers(options.headers);
   const captured = token;
   const send = (current: Token | null) => {
@@ -173,10 +184,11 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   };
   let response = await send(captured);
   if (response.status === 401) {
+    options.signal?.throwIfAborted();
     if (token === captured) await refresh();
     if (token) response = await send(token);
   }
-  return decode<T>(response);
+  return decode<T>(response, validate);
 }
 
 export async function enqueue(path: string, body?: object): Promise<Receipt> {
@@ -189,7 +201,7 @@ export async function enqueue(path: string, body?: object): Promise<Receipt> {
       method: "POST",
       headers: { "Idempotency-Key": intent, ...(body && { "Content-Type": "application/json" }) },
       body: body ? payload : undefined,
-    });
+    }, isReceipt);
     sessionStorage.removeItem(storageKey);
     return result;
   } catch (error) {

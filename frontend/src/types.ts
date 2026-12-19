@@ -105,12 +105,68 @@ export interface Receipt {
   action_id: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isOptionalText(value: unknown) {
+  return value == null || typeof value === "string";
+}
+
+export function isToken(value: unknown): value is Token {
+  return isRecord(value) && typeof value.access_token === "string" && value.access_token.length > 0
+    && isRecord(value.session) && typeof value.session.username === "string"
+    && (value.session.provider === "mock" || value.session.provider === "luban")
+    && typeof value.session.reuse_enabled === "boolean" && typeof value.session.expires_at === "string";
+}
+
+export function isReceipt(value: unknown): value is Receipt {
+  return isRecord(value) && typeof value.order_id === "string" && typeof value.action_id === "string";
+}
+
+export function isCountryList(value: unknown): value is Country[] {
+  return Array.isArray(value) && value.every((item) => isRecord(item)
+    && typeof item.code === "string" && /^[A-Z]{2}$/.test(item.code)
+    && typeof item.name === "string" && isOptionalText(item.name_en));
+}
+
+export function isServicePage(value: unknown): value is ServicePage {
+  return isRecord(value) && typeof value.has_more === "boolean" && Array.isArray(value.items)
+    && value.items.every((item) => isRecord(item) && typeof item.service_id === "string"
+      && typeof item.country_code === "string" && typeof item.name === "string" && typeof item.supplier === "string"
+      && (isOptionalText(item.cost) || typeof item.cost === "number"));
+}
+
+function isOrder(value: unknown) {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.service_name !== "string"
+      || typeof value.country_name !== "string" || typeof value.supplier !== "string"
+      || typeof value.status !== "string" || !Object.hasOwn(statusLabels, value.status)
+      || !isOptionalText(value.masked_phone) || !isOptionalText(value.last_error)) return false;
+
+  const action = value.last_action;
+  return action == null || (isRecord(action) && typeof action.id === "string"
+    && typeof action.kind === "string" && Object.hasOwn(actionLabels, action.kind)
+    && typeof action.status === "string" && Object.hasOwn(actionStatusLabels, action.status)
+    && isOptionalText(action.review_reference));
+}
+
+export function isOrderPage(value: unknown): value is OrderPage {
+  return isRecord(value) && Number.isInteger(value.total) && Number.isInteger(value.page)
+    && Number.isInteger(value.size) && Array.isArray(value.items) && value.items.every(isOrder);
+}
+
+export function isOrderDetail(value: unknown): value is OrderDetail {
+  return isRecord(value) && isOrder(value) && isOptionalText(value.request_id) && isOptionalText(value.phone)
+    && isOptionalText(value.code) && isOptionalText(value.code_visible_until);
+}
+
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", {
   month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
 });
 
 export function formatDate(date: string | null | undefined) {
-  return date ? dateFormatter.format(new Date(date)) : "—";
+  const time = typeof date === "string" ? Date.parse(date) : NaN;
+  return Number.isFinite(time) ? dateFormatter.format(time) : "—";
 }
 
 export function formatCost(value: string | null) {

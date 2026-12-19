@@ -5,7 +5,10 @@ import {
   request, startRebind, startRecovery, subscribe, verifyLogin,
 } from "./api";
 import { CountrySelect } from "./CountrySelect";
-import { actionLabels, actionStatusLabels, formatCost, formatDate, isProcessing, statusLabels } from "./types";
+import {
+  actionLabels, actionStatusLabels, formatCost, formatDate, isCountryList, isOrderDetail, isOrderPage,
+  isProcessing, isServicePage, statusLabels,
+} from "./types";
 import type { Country, Order, OrderDetail, OrderPage, OrderStatus, Service, ServicePage, Session } from "./types";
 
 const views = {
@@ -41,7 +44,7 @@ const loginSteps = {
 } as const;
 type LoginStep = keyof typeof loginSteps;
 
-function LoginPage({ initialError }: { initialError: string }) {
+function LoginPage({ initialError, retryConnection }: { initialError: string; retryConnection: () => void }) {
   const [step, setStep] = useState<LoginStep>("password");
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
@@ -145,6 +148,9 @@ function LoginPage({ initialError }: { initialError: string }) {
           </ul>}
           {error && <div className="alert error" role="alert">{error}</div>}
           <button className="button primary" type="submit" disabled={busy}>{busy ? "正在验证…" : submitLabel}</button>
+          {step === "password" && initialError && error === initialError && (
+            <button className="text-button" type="button" disabled={busy} onClick={retryConnection}>重试连接</button>
+          )}
           {step === "otp" && <div className="login-actions">
             <button className="text-button" type="button" disabled={busy} onClick={() => changeStep("rebind")}>更换认证器</button>
             <button className="text-button" type="button" disabled={busy} onClick={() => changeStep("recovery")}>使用恢复码</button>
@@ -190,8 +196,9 @@ function Catalog({ take, busy, mockMode }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    request<Country[]>("/countries", { signal: controller.signal })
+    request<Country[]>("/countries", { signal: controller.signal }, isCountryList)
       .then((items) => {
+        if (controller.signal.aborted) return;
         setCountries(items);
         if (mockMode) {
           setCountry((active) => active || (items.find((item) => item.code === "US") ?? items[0])?.code || "");
@@ -209,8 +216,12 @@ function Catalog({ take, busy, mockMode }: {
     const controller = new AbortController();
     const query = new URLSearchParams({ country, keyword, page: String(page) });
     setLoading(true);
-    request<ServicePage>(`/services?${query}`, { signal: controller.signal })
-      .then((result) => { setData(result); setError(""); })
+    request<ServicePage>(`/services?${query}`, { signal: controller.signal }, isServicePage)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setData(result);
+        setError("");
+      })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) { setData(null); setError(errorText(failure)); }
       })
@@ -286,7 +297,7 @@ function ReviewForm({ order, complete }: { order: OrderDetail; complete: (order:
           action_id: action.id, decision, reference: reference.trim(),
           ...(decision === "allocated" && { request_id: requestId.trim(), phone: phone.trim(), expired }),
         }),
-      });
+      }, (result) => isOrderDetail(result) && result.id === order.id);
       complete(updated);
       setReference("");
     } catch (failure) {
@@ -323,11 +334,12 @@ function ReviewForm({ order, complete }: { order: OrderDetail; complete: (order:
 }
 
 function OrderPanel({
-  order, loading, error, busy, change, complete, notify,
+  order, loading, error, busy, change, complete, notify, retry,
 }: {
   order: OrderDetail | null; loading: boolean; error: string; busy: boolean;
   change: (kind: "release" | "reuse", order: OrderDetail) => void;
   complete: (order: OrderDetail) => void; notify: (message: string, isError?: boolean) => void;
+  retry: () => void;
 }) {
   async function copy(value: string, title: string) {
     try {
@@ -346,7 +358,9 @@ function OrderPanel({
         <div><h2 id="order-heading">当前订单</h2><p>查看号码和验证码。</p></div>
         {order && <Status status={order.status} />}
       </div>
-      {error && <div className="alert error" role="alert">{error}</div>}
+      {error && <div className="alert error" role="alert">
+        {error} <button className="text-button" type="button" onClick={retry}>重试</button>
+      </div>}
       {order ? (
         <div aria-live="polite">
           <div className="order-context">
@@ -391,11 +405,11 @@ function OrderPanel({
 }
 
 function OrderList({
-  data, selectedId, select, view, filter, setFilter, setPage, loading, error,
+  data, selectedId, select, view, filter, setFilter, setPage, loading, error, retry,
 }: {
   data: OrderPage; selectedId: string | null; select: (id: string) => void; view: View;
   filter: string; setFilter: (value: string) => void; setPage: (page: number) => void;
-  loading: boolean; error: string;
+  loading: boolean; error: string; retry: () => void;
 }) {
   const showPager = view !== "workbench";
   return (
@@ -410,7 +424,9 @@ function OrderList({
           </select>
         )}
       </div>
-      {error && <div className="alert error" role="alert">{error}</div>}
+      {error && <div className="alert error" role="alert">
+        {error} <button className="text-button" type="button" onClick={retry}>重试</button>
+      </div>}
       {data.items.length ? (
         <div className="table-scroll">
           <table className="orders-table">
@@ -440,25 +456,43 @@ function Workspace({ session }: { session: Session }) {
   const [view, setView] = useState(viewFromHash);
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(1);
-  const [orderList, setOrderList] = useState(emptyOrders);
+  const [orderList, setOrderList] = useState<{ query: string; data: OrderPage } | null>(null);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState("");
   const [listVersion, setListVersion] = useState(0);
-  const [selectedId, setSelectedId] = useState(() => sessionStorage.getItem(selectedOrderKey));
+  const [selectedId, setSelectedId] = useState(() => {
+    try { return sessionStorage.getItem(selectedOrderKey); } catch { return null; }
+  });
   const [detail, setDetail] = useState<OrderDetail | null>(null);
   const [detailError, setDetailError] = useState("");
   const [detailVersion, setDetailVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ message: string; error: boolean } | null>(null);
 
+  const orderParams = new URLSearchParams({
+    page: String(view === "workbench" ? 1 : page),
+    size: view === "workbench" ? "5" : "10",
+  });
+  if (view === "review") orderParams.set("status", "review");
+  else if (view === "history" && filter) orderParams.set("status", filter);
+  const orderQuery = orderParams.toString();
+
   function notify(message: string, error = false) {
     setNotice({ message, error });
   }
 
   function selectOrder(id: string) {
-    sessionStorage.setItem(selectedOrderKey, id);
     setSelectedId(id);
     setDetailVersion((value) => value + 1);
+    try {
+      sessionStorage.setItem(selectedOrderKey, id);
+    } catch {
+      // Keep the current selection when session storage is unavailable.
+    }
+  }
+
+  function reloadOrders() {
+    setListVersion((value) => value + 1);
   }
 
   useEffect(() => {
@@ -469,24 +503,22 @@ function Workspace({ session }: { session: Session }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const query = new URLSearchParams({
-      page: String(view === "workbench" ? 1 : page),
-      size: view === "workbench" ? "5" : "10",
-    });
-    if (view === "review") query.set("status", "review");
-    else if (view === "history" && filter) query.set("status", filter);
     setListLoading(true);
-    request<OrderPage>(`/orders?${query}`, { signal: controller.signal })
-      .then((result) => { setOrderList(result); setListError(""); })
+    setListError("");
+    request<OrderPage>(`/orders?${orderQuery}`, { signal: controller.signal }, isOrderPage)
+      .then((result) => {
+        if (!controller.signal.aborted) setOrderList({ query: orderQuery, data: result });
+      })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setListError(errorText(failure));
       })
       .finally(() => { if (!controller.signal.aborted) setListLoading(false); });
     return () => controller.abort();
-  }, [view, filter, page, listVersion]);
+  }, [orderQuery, listVersion]);
 
   useEffect(() => {
     if (!selectedId) return;
+    const orderId = selectedId;
     const controller = new AbortController();
     let timer: number | undefined;
     let lastFingerprint: string | undefined;
@@ -494,10 +526,13 @@ function Workspace({ session }: { session: Session }) {
     setDetailError("");
     async function load() {
       try {
-        const order = await request<OrderDetail>(`/orders/${selectedId}`, { signal: controller.signal });
+        const order = await request<OrderDetail>(`/orders/${encodeURIComponent(orderId)}`,
+          { signal: controller.signal }, (result) => isOrderDetail(result) && result.id === orderId);
         if (controller.signal.aborted) return;
         const fingerprint = `${order.status}:${order.last_action?.status}`;
-        if (lastFingerprint !== fingerprint) setListVersion((value) => value + 1);
+        if (lastFingerprint !== undefined && lastFingerprint !== fingerprint) {
+          setListVersion((value) => value + 1);
+        }
         lastFingerprint = fingerprint;
         setDetail(order);
         setDetailError("");
@@ -527,6 +562,7 @@ function Workspace({ session }: { session: Session }) {
         service_id: entry.service_id, country: entry.country_code, keyword, page: servicePage,
       });
       selectOrder(result.order_id);
+      reloadOrders();
       notify("取号请求已提交。");
     } catch (failure) {
       notify(errorText(failure), true);
@@ -541,6 +577,7 @@ function Workspace({ session }: { session: Session }) {
     try {
       const result = await enqueue(`/orders/${order.id}/${kind}`);
       selectOrder(result.order_id);
+      reloadOrders();
       notify(kind === "release" ? "释放请求已提交。" : "复用请求已提交。");
     } catch (failure) {
       notify(errorText(failure), true);
@@ -557,8 +594,10 @@ function Workspace({ session }: { session: Session }) {
     }
   }
 
-  const list = <OrderList data={orderList} selectedId={selectedId} select={selectOrder} view={view} filter={filter}
-    setFilter={(value) => { setFilter(value); setPage(1); }} setPage={setPage} loading={listLoading} error={listError} />;
+  const currentDetail = detail?.id === selectedId ? detail : null;
+  const currentOrders = orderList?.query === orderQuery ? orderList.data : { ...emptyOrders, page };
+  const list = <OrderList data={currentOrders} selectedId={selectedId} select={selectOrder} view={view} filter={filter}
+    setFilter={(value) => { setFilter(value); setPage(1); }} setPage={setPage} loading={listLoading} error={listError} retry={reloadOrders} />;
 
   return (
     <div className="workspace">
@@ -594,9 +633,11 @@ function Workspace({ session }: { session: Session }) {
         </div>}
         <div className="canvas">
           {view === "workbench" ? <Catalog take={createOrder} busy={busy} mockMode={session.provider === "mock"} /> : list}
-          <OrderPanel order={detail} loading={selectedId !== null && detail === null} error={detailError}
-            busy={busy} change={changeOrder} notify={notify} complete={(order) => {
-              setDetail(order); setListVersion((value) => value + 1); setDetailVersion((value) => value + 1);
+          <OrderPanel order={currentDetail} loading={selectedId !== null && currentDetail === null} error={detailError}
+            busy={busy} change={changeOrder} notify={notify}
+            retry={() => { setDetailVersion((value) => value + 1); reloadOrders(); }}
+            complete={(order) => {
+              setDetail(order); reloadOrders(); setDetailVersion((value) => value + 1);
             }} />
         </div>
         {view === "workbench" && list}
@@ -609,6 +650,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [initialError, setInitialError] = useState("");
+  const [connectionVersion, setConnectionVersion] = useState(0);
 
   useEffect(() => {
     const unsubscribe = subscribe(setSession);
@@ -619,8 +661,12 @@ export default function App() {
       if (active) setLoading(false);
     });
     return () => { active = false; unsubscribe(); };
-  }, []);
+  }, [connectionVersion]);
 
   if (loading) return <main className="login-page"><div className="login-card" role="status">正在连接工作台…</div></main>;
-  return session ? <Workspace session={session} /> : <LoginPage initialError={initialError} />;
+  return session ? <Workspace session={session} /> : <LoginPage initialError={initialError} retryConnection={() => {
+    setLoading(true);
+    setInitialError("");
+    setConnectionVersion((value) => value + 1);
+  }} />;
 }
