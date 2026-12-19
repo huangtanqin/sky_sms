@@ -132,7 +132,42 @@ input, select {
 input::placeholder { color: #6b7a91; }
 input:hover, select:hover { border-color: #90a8d0; }
 input[type="checkbox"] { width: 16px; min-height: 16px; }
+.catalog { overflow: visible; }
 .catalog-search { display: grid; grid-template-columns: minmax(115px, .9fr) minmax(126px, 1.15fr) auto; align-items: end; gap: 10px; padding: 0 20px 19px; }
+.country-picker { min-width: 0; display: grid; gap: 7px; }
+.country-field { position: relative; }
+.country-field input { padding-inline-end: 32px; }
+.country-chevron {
+  pointer-events: none;
+  position: absolute;
+  inset-inline-end: 13px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+}
+.country-options {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  top: calc(100% + 5px);
+  max-height: min(260px, 45vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 20px #12284d1f;
+  font-size: 14px;
+}
+.country-options ul { margin: 0; padding: 0; list-style: none; }
+.country-options li { padding: 9px 10px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; }
+.country-options li[aria-selected="true"] { color: var(--blue); font-weight: 650; }
+.country-options li.active, .country-options li:hover { background: #edf3ff; }
+.country-options p { padding: 9px 10px; color: var(--muted); }
 .search-button { min-height: 40px; }
 .button { min-height: 36px; padding: 8px 14px; border: 1px solid transparent; border-radius: 8px; font-size: 13px; font-weight: 620; white-space: nowrap; }
 .button.small { min-height: 32px; padding: 6px 10px; }

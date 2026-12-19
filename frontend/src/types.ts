@@ -18,6 +18,7 @@ export interface LoginChallenge {
 export interface Country {
   code: string;
   name: string;
+  name_en?: string;
 }
 
 export interface Service {

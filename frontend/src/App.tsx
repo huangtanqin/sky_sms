@@ -4,6 +4,7 @@ import {
   ApiError, cancelLogin, confirmEnrollment, enqueue, errorText, login, logout, messageFor, refresh,
   request, startRebind, startRecovery, subscribe, verifyLogin,
 } from "./api";
+import { CountrySelect } from "./CountrySelect";
 import { actionLabels, actionStatusLabels, formatCost, formatDate, isProcessing, statusLabels } from "./types";
 import type { Country, Order, OrderDetail, OrderPage, OrderStatus, Service, ServicePage, Session } from "./types";
 
@@ -15,7 +16,6 @@ const views = {
 type View = keyof typeof views;
 const emptyOrders: OrderPage = { items: [], total: 0, page: 1, size: 10 };
 const selectedOrderKey = "sky-sms:selected-order";
-const regionNames = new Intl.DisplayNames(["zh-CN"], { type: "region", fallback: "none" });
 
 function viewFromHash(): View {
   const key = window.location.hash.slice(1);
@@ -230,12 +230,7 @@ function Catalog({ take, busy, mockMode }: {
         <div><h2 id="catalog-heading">选择服务</h2><p>按国家与项目查找可用号码。</p></div>
       </div>
       <form className="catalog-search" onSubmit={search}>
-        <label>国家或地区
-          <select value={country} onChange={(e) => { setCountry(e.target.value); setPage(1); }}>
-            <option value="" disabled>选择国家</option>
-            {countries.map((item) => <option key={item.code} value={item.code}>{regionNames.of(item.code) ?? item.name} · {item.code}</option>)}
-          </select>
-        </label>
+        <CountrySelect countries={countries} value={country} onChange={(code) => { setCountry(code); setPage(1); }} />
         <label>项目关键词
           <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={80} placeholder="搜索项目名称" />
         </label>
